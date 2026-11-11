@@ -17,8 +17,8 @@ What it does:
 
 1. Writes the SSH key to a throwaway directory (never to the runner's home; the self-hosted runner is a persistent machine) and uses it for git.
 2. Clones `git@github.com:<owner>/lotof.cloud.state.<branch>.git`. Branch `main` maps to `lotof.cloud.state.main`.
-3. If `<repo-name>/patch.yaml` does not exist there, it prints a notice and exits successfully (the `lotof.sample.*` templates build an image nobody deploys).
-4. Replaces the `image:` line with `ghcr.io/<owner>/<repo-name>:<short-sha>` (first 7 characters of the commit).
+3. If `<repo-name>/` has neither `kustomization.yaml` nor `patch.yaml` there, it prints a notice and exits successfully (the `lotof.sample.*` templates build an image nobody deploys).
+4. Sets `newTag: "<short-sha>"` (first 7 characters of the commit) in `<repo-name>/kustomization.yaml`; the older layout without it gets the `image:` line of `patch.yaml` replaced instead.
 5. Exits quietly if nothing changed; otherwise commits "Update image for <repo> to <sha>" and pushes. When the push is rejected because other services deployed at the same moment it rebases and retries up to five times, then fails.
 
 ### Inputs
