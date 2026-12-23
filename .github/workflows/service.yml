@@ -1,0 +1,121 @@
+# Build, publish and deploy one service. Each service repository calls it from .github/workflows/ci.yml:
+#
+#   name: Build, Publish & Deploy
+#   on:
+#     push:
+#       branches: [ "main" ]
+#       # notes only (docs/, Markdown) change nothing that runs
+#       paths-ignore: [ 'docs/**', '**.md' ]
+#   concurrency:
+#     group: ci-${{ github.repository }}-${{ github.ref }}
+#     cancel-in-progress: true
+#   jobs:
+#     ci:
+#       uses: pieceowater-dev/lotof.cloud.ci/.github/workflows/service.yml@<full commit sha of this repository>
+#       permissions:
+#         contents: read
+#         packages: write
+#       secrets: inherit
+#
+# Why a pinned reusable workflow:
+#   * One definition instead of a copy in every repository (25 copies drifted apart before).
+#   * The caller pins it by full commit SHA, and this file pins the update-state action and every third-party action
+#     by SHA as well: a commit here, a moved tag upstream or a compromised action release changes nothing in a
+#     service's pipeline until that service moves its pin on purpose.
+#   * Only main deploys: there is one environment (lotof.cloud.state.main).
+# The checks (go vet, go test; npm checks for the web client) run inside the service's Dockerfile before the binary or
+# bundle is built, so an image that fails them is never pushed or deployed.
+#
+# The runner is a persistent self-hosted machine, not a throwaway VM: no secrets are written to its home directory
+# (the BuildKit token goes to the job's temp directory and is removed), and the host Docker daemon builds the image so
+# its layer and BuildKit cache mounts survive between runs.
+name: Service
+
+on:
+  workflow_call:
+    inputs:
+      build-args:
+        description: "Docker build arguments, one KEY=value per line (public values only)"
+        type: string
+        required: false
+        default: ""
+      timeout-minutes:
+        description: "Time limit of the build job"
+        type: number
+        required: false
+        default: 20
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  build-and-push:
+    runs-on: self-hosted
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    # The caller's "main" environment: some repositories keep GH_PRIVATE_PKG_PAT there rather than as a repository secret.
+    environment: main
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f95db51fddba0c2d1ec667646a06c2ce06100226 # v3.0.0
+        with:
+          # the host's own Docker/BuildKit instead of pulling a buildkit image (registries rate-limit shared IPs)
+          driver: docker
+      - name: Log into the registry
+        uses: docker/login-action@343f7c4344506bcbf9b4de18042ae17996df046d # v3.0.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@96383f45573cb7f253c731d3b3ab81c87ef81934 # v5.0.0
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+      - name: Get short commit SHA
+        run: echo "GIT_SHORT_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+      - name: Prepare the GitHub token for BuildKit
+        env:
+          GH_PRIVATE_PKG_PAT: ${{ secrets.GH_PRIVATE_PKG_PAT }}
+        run: install -m 600 /dev/null "$RUNNER_TEMP/gh_token" && printf '%s\n' "$GH_PRIVATE_PKG_PAT" > "$RUNNER_TEMP/gh_token"
+      - name: Build and push the image
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.tags }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.GIT_SHORT_SHA }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: ${{ inputs.build-args }}
+          secret-files: |
+            gh_token=${{ runner.temp }}/gh_token
+      # The pushed image would stay in the host's image store, one per commit; the build cache is kept.
+      - name: Clean up
+        if: always()
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          rm -f "$RUNNER_TEMP/gh_token"
+          docker image rm $TAGS "$REGISTRY/$IMAGE_NAME:${GIT_SHORT_SHA:-none}" >/dev/null 2>&1 || true
+
+  deploy:
+    needs: build-and-push
+    if: github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+    timeout-minutes: 3
+    environment: main
+    permissions: {}
+    steps:
+      - name: Update the state repository
+        uses: pieceowater-dev/lotof.cloud.ci/.github/actions/update-state@ee7711c69fd51d473bc94f4c522f45d8dc241c13
+        with:
+          repo-name: ${{ github.event.repository.name }}
+          commit-sha: ${{ github.sha }}
+          branch: ${{ github.ref_name }}
+          ssh-key: ${{ secrets.STATE_REPO_SSH_KEY }}
