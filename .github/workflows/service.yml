@@ -23,6 +23,7 @@
 #     by SHA as well: a commit here, a moved tag upstream or a compromised action release changes nothing in a
 #     service's pipeline until that service moves its pin on purpose.
 #   * Only main deploys: there is one environment (lotof.cloud.state.main).
+#   * The actions run on Node 24 (Node 20 actions are deprecated on GitHub's runners); they need runner 2.327.1 or newer.
 # The checks (go vet, go test; npm checks for the web client) run inside the service's Dockerfile before the binary or
 # bundle is built, so an image that fails them is never pushed or deployed.
 #
@@ -60,21 +61,21 @@ jobs:
       packages: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f95db51fddba0c2d1ec667646a06c2ce06100226 # v3.0.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           # the host's own Docker/BuildKit instead of pulling a buildkit image (registries rate-limit shared IPs)
           driver: docker
       - name: Log into the registry
-        uses: docker/login-action@343f7c4344506bcbf9b4de18042ae17996df046d # v3.0.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Extract Docker metadata
         id: meta
-        uses: docker/metadata-action@96383f45573cb7f253c731d3b3ab81c87ef81934 # v5.0.0
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
       - name: Get short commit SHA
@@ -84,7 +85,7 @@ jobs:
           GH_PRIVATE_PKG_PAT: ${{ secrets.GH_PRIVATE_PKG_PAT }}
         run: install -m 600 /dev/null "$RUNNER_TEMP/gh_token" && printf '%s\n' "$GH_PRIVATE_PKG_PAT" > "$RUNNER_TEMP/gh_token"
       - name: Build and push the image
-        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
